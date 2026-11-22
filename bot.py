@@ -212,8 +212,22 @@ def _save_qr(data_qr: bytes, png_path: str) -> None:
     )
 
 
-def build_client(router: WhatsAppRouter, cfg: Settings = settings):
+@dataclass
+class PairingState:
+    """Tracks QR pairing so an expired QR session can be restarted automatically."""
+
+    last_qr_at: float = 0.0
+    connected: bool = False
+    restart_requested: bool = False
+
+
+# WhatsApp shows a handful of codes (~20 s each) and then ends the pairing attempt.
+QR_EXPIRY_SECONDS = 45
+
+
+def build_client(router: WhatsAppRouter, cfg: Settings = settings, state: Optional[PairingState] = None):
     """Create the Neonize client and register all event handlers."""
+    state = state if state is not None else PairingState()
     from neonize.client import NewClient
     from neonize.events import (
         ConnectedEv,
@@ -230,10 +244,12 @@ def build_client(router: WhatsAppRouter, cfg: Settings = settings):
 
     @client.event.qr
     def on_qr(_client, data_qr: bytes) -> None:
+        state.last_qr_at = time.time()
         _save_qr(data_qr, cfg.whatsapp_qr_png)
 
     @client.event(ConnectedEv)
     def on_connected(_client, _ev) -> None:
+        state.connected = True
         logger.info("WhatsApp connected — the bot is live and listening for messages.")
         print("\n✅ WhatsApp connected. Send a message to the linked number to talk to the agent.\n", flush=True)
 
@@ -274,6 +290,22 @@ def build_client(router: WhatsAppRouter, cfg: Settings = settings):
     return client
 
 
+def _qr_watchdog(client: Any, state: PairingState, stop: threading.Event) -> None:
+    """If QR codes stop arriving and we never connected, the pairing window closed:
+    stop this client so main() starts a fresh pairing attempt with new codes."""
+    while not stop.wait(2):
+        if state.connected:
+            return
+        if state.last_qr_at and time.time() - state.last_qr_at > QR_EXPIRY_SECONDS:
+            state.restart_requested = True
+            logger.info("QR pairing window expired; restarting pairing.")
+            try:
+                client.stop()
+            except Exception:  # noqa: BLE001
+                logger.exception("could not stop expired client")
+            return
+
+
 def _configure_console() -> None:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -304,19 +336,29 @@ def main() -> int:
         logger.info("Allow-list active: %d number(s)", len(settings.allowed_numbers))
 
     backoff = 5
+    failures = 0
     try:
-        for attempt in range(1, 6):
-            client = build_client(router, settings)
+        while failures < 5:
+            state = PairingState()
+            client = build_client(router, settings, state)
+            stop_watch = threading.Event()
+            threading.Thread(target=_qr_watchdog, args=(client, state, stop_watch), daemon=True).start()
             try:
-                logger.info("Connecting to WhatsApp (attempt %d)...", attempt)
+                logger.info("Connecting to WhatsApp...")
                 client.connect()  # blocks until Ctrl+C / stop; whatsmeow auto-reconnects internally
-                break
             except KeyboardInterrupt:
                 break
             except Exception as exc:  # noqa: BLE001
+                failures += 1
                 logger.error("WhatsApp client error: %s — retrying in %ss", exc, backoff)
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 60)
+                continue
+            finally:
+                stop_watch.set()
+            if not state.restart_requested:
+                break  # normal shutdown (Ctrl+C)
+            print("\n>>> The QR code expired before it was scanned. Generating a new one...\n", flush=True)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
         logger.info("Bot stopped.")

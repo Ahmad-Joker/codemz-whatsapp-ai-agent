@@ -183,3 +183,29 @@ def test_build_client_registers_handlers_without_connecting(tmp_path, monkeypatc
 
     for ev in (Ev, ConnectedEv, LoggedOutEv):
         assert EVENT_TO_INT[ev] in client.event.list_func
+
+
+def test_qr_watchdog_restarts_expired_pairing(monkeypatch):
+    import threading as th
+
+    monkeypatch.setattr(bot, "QR_EXPIRY_SECONDS", 0)
+
+    class C:
+        stopped = False
+
+        def stop(self):
+            C.stopped = True
+
+    state = bot.PairingState(last_qr_at=time.time() - 1)
+    bot._qr_watchdog(C(), state, th.Event())
+    assert C.stopped and state.restart_requested
+
+
+def test_qr_watchdog_does_nothing_once_connected():
+    import threading as th
+
+    class C:
+        def stop(self):
+            raise AssertionError("must not stop a connected client")
+
+    bot._qr_watchdog(C(), bot.PairingState(last_qr_at=1.0, connected=True), th.Event())
