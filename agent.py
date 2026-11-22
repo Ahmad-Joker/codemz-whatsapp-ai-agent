@@ -73,6 +73,10 @@ TOOLS AND MULTI-STEP REQUESTS
   when they do not depend on each other (e.g. two searches).
 - Before adding, identify the exact product from search results. If a search returns several
   plausible products and the customer's words do not decide between them, ask which one.
+- Never promise a future action ("I'll add it", "سأضيف"). Either call the tool now in this turn,
+  or ask the question you need answered. If one step needs missing information (e.g. checkout
+  without an address), still perform every other requested step now (e.g. add the items to the
+  cart), report them as done, and then ask only for the missing information.
 - Use quantity 1 unless the customer states a quantity. Use the quantity parameter instead of
   calling add_item_to_cart repeatedly for the same product.
 - cart item ids (for remove_cart_item) are the "id" values from get_customer_cart, not product ids.
@@ -167,6 +171,9 @@ FUNCTION_DECLARATIONS: list[types.FunctionDeclaration] = [
         ["order_id"],
     ),
 ]
+
+# Longest total time one model call may spend waiting out rate limits / 5xx errors.
+_MAX_RETRY_WAIT_SECONDS = 90.0
 
 MUTATING_TOOLS = {"add_item_to_cart", "remove_cart_item", "clear_customer_cart", "checkout_cart", "cancel_order"}
 
@@ -457,21 +464,42 @@ class ShoppingAgent:
 
     # -- internals ----------------------------------------------------------
 
-    def _generate(self, contents: list[types.Content]) -> types.GenerateContentResponse:
-        last_exc: Optional[Exception] = None
-        for attempt in range(3):
+    def _config_for(self, lang: str) -> types.GenerateContentConfig:
+        """Per-turn config: pins the reply language to the customer's latest message."""
+        hint = ("\n\nTHIS TURN: the customer's latest message is in ARABIC. Reply in Arabic."
+                if lang == "ar" else
+                "\n\nTHIS TURN: the customer's latest message is in ENGLISH. Reply in English only.")
+        return self.config.model_copy(update={"system_instruction": SYSTEM_INSTRUCTION + hint})
+
+    def _generate(self, contents: list[types.Content], lang: str = "en") -> types.GenerateContentResponse:
+        """Call Gemini, waiting out rate limits (429) and transient server errors.
+
+        The free tier allows only a few requests per minute, and one compound
+        message needs several rounds, so on 429 we wait for the delay Google
+        suggests ("Please retry in 3.8s") instead of failing the customer's turn.
+        """
+        waited = 0.0
+        attempt = 0
+        while True:
             try:
                 return self.client.models.generate_content(
-                    model=self.cfg.gemini_model, contents=contents, config=self.config
+                    model=self.cfg.gemini_model, contents=contents, config=self._config_for(lang)
                 )
             except genai_errors.APIError as exc:
-                last_exc = exc
                 code = getattr(exc, "code", None)
-                if code in (429, 500, 502, 503, 504) and attempt < 2:
-                    time.sleep(1.5 * (attempt + 1))
-                    continue
-                raise
-        raise last_exc  # pragma: no cover
+                attempt += 1
+                if code not in (429, 500, 502, 503, 504) or attempt > 6:
+                    logger.error("Gemini error %s: %s", code, str(getattr(exc, "message", ""))[:200])
+                    raise
+                match = re.search(r"retry in ([0-9.]+)s", str(exc))
+                delay = float(match.group(1)) + 1.0 if match else min(2.0 ** attempt, 30.0)
+                if waited + delay > _MAX_RETRY_WAIT_SECONDS:
+                    logger.error("Gemini error %s: giving up after waiting %.0fs", code, waited)
+                    raise
+                logger.warning("Gemini %s (%s) — retrying in %.1fs", code,
+                               "rate limit" if code == 429 else "server error", delay)
+                time.sleep(delay)
+                waited += delay
 
     def _run_turn(self, session: CustomerSession, text: str, lang: str) -> AgentReply:
         user_content = types.Content(role="user", parts=[types.Part(text=text)])
@@ -486,7 +514,7 @@ class ShoppingAgent:
         while rounds < self.cfg.max_tool_iterations:
             rounds += 1
             try:
-                response = self._generate(working)
+                response = self._generate(working, lang)
             except Exception as exc:  # noqa: BLE001
                 logger.error("Gemini call failed: %s", exc.__class__.__name__)
                 message = _MESSAGES["model_error"][lang]

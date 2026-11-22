@@ -72,4 +72,6 @@ def test_live_checkout_without_address_asks_for_it(api, live_agent):
     print("\nTOOLS:", [(c.name, c.args, c.success) for c in reply.tool_calls])
     print("REPLY:", reply.text)
     assert not any(c.name == "checkout_cart" and c.success for c in reply.tool_calls)
-    assert "address" in reply.text.lower()
+    # The other requested step is done now, not merely promised.
+    assert any(c.name == "add_item_to_cart" and c.success for c in reply.tool_calls)
+    assert "address" in reply.text.lower()  # English message -> English reply asking for the address

@@ -315,7 +315,8 @@ def test_declarations_hide_customer_identity_and_disable_auto_calling(api):
     agent.handle_message("cfg", "hello")
     config = client.models.configs[0]
     assert config.automatic_function_calling.disable is True
-    assert config.system_instruction == agent_mod.SYSTEM_INSTRUCTION
+    assert config.system_instruction.startswith(agent_mod.SYSTEM_INSTRUCTION)
+    assert "ENGLISH" in config.system_instruction  # per-turn language pin
 
 
 def test_history_trim_never_splits_tool_pairs():
@@ -328,3 +329,35 @@ def test_history_trim_never_splits_tool_pairs():
     history = [user("1"), call, resp, model, user("2"), call, resp, model, user("3"), model]
     trimmed = _trim_history(history, 2)
     assert trimmed[0].parts[0].text == "2" and len(trimmed) == 6
+
+
+def test_rate_limit_429_is_waited_out(api, monkeypatch):
+    """Free-tier 429s are retried after the delay Google suggests, not shown to the customer."""
+    from google.genai import errors as genai_errors
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(agent_mod.time, "sleep", lambda s: sleeps.append(s))
+    err = {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                     "message": "Quota exceeded for metric: free_tier_requests. Please retry in 3.5s."}}
+
+    def policy(contents, n):
+        if n <= 2:
+            raise genai_errors.ClientError(429, err)
+        return text("Hello! How can I help?")
+
+    agent, _ = make_agent(policy)
+    reply = agent.handle_message("rl", "hi")
+    assert reply.text == "Hello! How can I help?" and reply.stopped_reason == "completed"
+    assert sleeps == [4.5, 4.5]
+
+
+def test_non_retryable_gemini_error_fails_fast(api, monkeypatch):
+    from google.genai import errors as genai_errors
+
+    monkeypatch.setattr(agent_mod.time, "sleep", lambda s: (_ for _ in ()).throw(AssertionError("no sleep")))
+
+    def policy(contents, n):
+        raise genai_errors.ClientError(400, {"error": {"code": 400, "message": "API key not valid"}})
+
+    agent, _ = make_agent(policy)
+    assert agent.handle_message("bad", "hi").stopped_reason == "model_error"
