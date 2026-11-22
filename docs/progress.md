@@ -39,3 +39,31 @@
    `SYSTEM_INSTRUCTION` in `agent.py` and re-run them.
 2. Run the simulator through the README §11 examples and fix any behaviour gaps.
 3. Do the live WhatsApp check, then update `docs/grading_traceability.md` statuses.
+
+## 2026-11-22/23: Session 2 (live verification)
+
+### Verified live
+- The Gemini key works over v1beta. The PDF's Arabic compound message passed live: 6 tool calls in one
+  turn, order #1, total 139.98, stock deducted (`tests/test_live_gemini.py`).
+- English out-of-stock: no order. English checkout without an address: the item was added, then the
+  address was requested.
+- QR auto-restart: an unattended run produced a fresh QR every round for 4 minutes.
+- Partial-failure honesty: when Gemini quota ran out mid-turn (after 5 successful tool calls), the agent
+  reported exactly what was in the cart and did not claim a checkout.
+
+### Bugs found by live testing (fixed)
+- Free-tier 429s broke multi-round turns. The agent now waits for the delay Google returns.
+- An English message got an Arabic reply. The reply language is now set on every turn.
+- The model promised "I'll add it" without calling the tool. The prompt now requires doing every
+  possible step and then asking.
+- The bot sat idle after the QR expired, then exited. It now restarts pairing automatically.
+- The bot tests read the developer's `.env` allow-list. They are now isolated.
+
+### External limits (not code)
+- Gemini free tier: **20 requests/day** and 5/minute for gemini-2.5-flash. One compound order is about
+  5 requests. gemini-2.5-flash-lite and gemini-2.5-pro return 404 for new users, so 2.5-flash is the
+  only Gemini 2.5 option. The quota resets at midnight Pacific time.
+- WhatsApp returned "can't link new devices right now" on the student's account (a temporary
+  server-side restriction). Retry later, and only once.
+- The real DB has a leftover test cart for customer 201000000099. Run `python seed_data.py --reset`
+  before recording.
