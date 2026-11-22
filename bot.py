@@ -21,6 +21,7 @@ For every incoming private text message the bot:
 from __future__ import annotations
 
 import logging
+import signal
 import sys
 import threading
 import time
@@ -222,7 +223,7 @@ class PairingState:
 
 
 # WhatsApp shows a handful of codes (~20 s each) and then ends the pairing attempt.
-QR_EXPIRY_SECONDS = 45
+QR_EXPIRY_SECONDS = 65  # first code lives 60 s; later ones ~20 s
 
 
 def build_client(router: WhatsAppRouter, cfg: Settings = settings, state: Optional[PairingState] = None):
@@ -290,6 +291,21 @@ def build_client(router: WhatsAppRouter, cfg: Settings = settings, state: Option
     return client
 
 
+MAX_PAIRING_ROUNDS = 10  # ~20 minutes of fresh QR codes before giving up
+
+
+def should_restart_pairing(state: PairingState, user_quit: bool) -> bool:
+    """After connect() returns: start a new QR round only if we were still pairing.
+
+    True when the pairing window closed (by WhatsApp's own timeout or by our
+    watchdog) without a scan. False when the user pressed Ctrl+C or a session
+    that had connected ended (logout / replaced), which needs a human decision.
+    """
+    if user_quit or state.connected:
+        return False
+    return state.restart_requested or state.last_qr_at > 0
+
+
 def _qr_watchdog(client: Any, state: PairingState, stop: threading.Event) -> None:
     """If QR codes stop arriving and we never connected, the pairing window closed:
     stop this client so main() starts a fresh pairing attempt with new codes."""
@@ -335,8 +351,19 @@ def main() -> int:
     if settings.allowed_numbers:
         logger.info("Allow-list active: %d number(s)", len(settings.allowed_numbers))
 
+    # Neonize swallows Ctrl+C inside connect(); remember it ourselves so an expired
+    # QR (connect returns on its own) is told apart from the user quitting.
+    user_quit = threading.Event()
+
+    def _on_sigint(signum, frame):  # noqa: ARG001
+        user_quit.set()
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGINT, _on_sigint)
+
     backoff = 5
     failures = 0
+    pairing_rounds = 0
     try:
         while failures < 5:
             state = PairingState()
@@ -356,8 +383,12 @@ def main() -> int:
                 continue
             finally:
                 stop_watch.set()
-            if not state.restart_requested:
-                break  # normal shutdown (Ctrl+C)
+            if not should_restart_pairing(state, user_quit.is_set()):
+                break  # Ctrl+C, or a connected session ended (e.g. logged out)
+            pairing_rounds += 1
+            if pairing_rounds > MAX_PAIRING_ROUNDS:
+                print("\n>>> No QR code was scanned for a long time. Run `python bot.py` again when ready.\n")
+                break
             print("\n>>> The QR code expired before it was scanned. Generating a new one...\n", flush=True)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

@@ -209,3 +209,12 @@ def test_qr_watchdog_does_nothing_once_connected():
             raise AssertionError("must not stop a connected client")
 
     bot._qr_watchdog(C(), bot.PairingState(last_qr_at=1.0, connected=True), th.Event())
+
+
+def test_should_restart_pairing_decisions():
+    P = bot.PairingState
+    assert bot.should_restart_pairing(P(last_qr_at=5.0), user_quit=False)           # WhatsApp timed out the QR
+    assert bot.should_restart_pairing(P(restart_requested=True), user_quit=False)  # watchdog stopped it
+    assert not bot.should_restart_pairing(P(last_qr_at=5.0), user_quit=True)       # Ctrl+C
+    assert not bot.should_restart_pairing(P(last_qr_at=5.0, connected=True), user_quit=False)  # logged out
+    assert not bot.should_restart_pairing(P(), user_quit=False)                    # never even got a QR
