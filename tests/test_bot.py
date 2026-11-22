@@ -61,7 +61,9 @@ class EchoAgent:
 
 
 def router(agent=None, **cfg):
-    return WhatsAppRouter(agent or EchoAgent(), replace(settings, **cfg) if cfg else settings)
+    # Never inherit the developer's real .env (e.g. their ALLOWED_NUMBERS) in tests.
+    base = replace(settings, allowed_numbers=[], reply_in_groups=False)
+    return WhatsAppRouter(agent or EchoAgent(), replace(base, **cfg))
 
 
 def test_text_extraction_plain_and_extended():
