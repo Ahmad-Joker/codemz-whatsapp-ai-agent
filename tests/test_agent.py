@@ -45,10 +45,11 @@ def compound_policy(contents, n):
         ids = [r["products"][0]["id"] for _, r in results]
         assert all(r["products"][0]["in_stock"] for _, r in results)
         return fc(*[("add_item_to_cart", {"product_id": pid, "quantity": 1}) for pid in ids])
-    if n == 3:
+    if n == 3:  # the last add result already shows the whole cart -> straight to checkout
         assert all(r["success"] for _, r in results)
-        return fc(("get_customer_cart", {}))
-    if n == 4:
+        cart = results[-1][1]["cart_after_add"]
+        assert {i["product_name"] for i in cart["items"]} == {"Mechanical Keyboard", "Wireless Gaming Mouse"}
+        assert cart["total_price"] == 139.98
         return fc(("checkout_cart", {"shipping_address": "القاهرة - المعادي"}))
     order = results[0][1]["order"]
     lines = "، ".join(f"*{i['product_name']}* ({i['unit_price']} ج.م)" for i in order["items"])
@@ -64,10 +65,11 @@ def test_compound_arabic_message_executes_full_pipeline_in_one_turn(api):
 
     names = [c.name for c in reply.tool_calls]
     assert names == ["search_products", "search_products", "add_item_to_cart", "add_item_to_cart",
-                     "get_customer_cart", "checkout_cart"]
+                     "checkout_cart"]
     assert all(c.success for c in reply.tool_calls)
-    assert reply.stopped_reason == "completed" and reply.model_rounds == 5
-    assert len(client.models.calls) == 5  # all inside a single handle_message call
+    assert reply.stopped_reason == "completed" and reply.model_rounds == 4
+    assert len(client.models.calls) == 4  # all inside a single handle_message call (4 Gemini requests)
+    assert "cart_after_add" in agent_mod.SYSTEM_INSTRUCTION
 
     # Real database effects
     order_id = reply.tool_calls[-1].result["order"]["id"]

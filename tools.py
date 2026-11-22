@@ -317,7 +317,13 @@ def add_item_to_cart(customer_name: str, product_id: int, quantity: int = 1) -> 
     ok, data = _request("POST", "/cart/items", json={"customer_name": customer, "product_id": pid, "quantity": qty})
     if not ok:
         return data
-    return {"success": True, "cart_item": data}
+    result: dict[str, Any] = {"success": True, "cart_item": data}
+    # Include the whole cart after the change so the model can confirm the cart
+    # before checkout without spending another Gemini round on get_customer_cart.
+    cart = get_customer_cart(customer)
+    if cart["success"]:
+        result["cart_after_add"] = {k: cart[k] for k in ("items", "total_items", "total_price")}
+    return result
 
 
 # ---------------------------------------------------------------------------

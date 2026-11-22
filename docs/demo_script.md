@@ -47,9 +47,9 @@ FastAPI backend, and SQLite stores the real inventory and orders."
 
 > مساء الخير، شوفلي الكيبورد الميكانيكال والماوس الجيمينج متاحين ولا لأ، وضيفلي واحد من كل نوع للسلة، واعملي تشيك أوت لعنواني في القاهرة - المعادي.
 
-**T2:** point at the log lines: `tool search_products …` ×2, `tool add_item_to_cart …` ×2, `get_customer_cart`, `checkout_cart`, then `turn … rounds=5`.
+**T2:** point at the log lines: `tool search_products …` ×2, `tool add_item_to_cart …` ×2, `checkout_cart`, then `turn … rounds=4`.
 **Phone:** one Arabic reply with both products, prices, the total of 139.98 EGP, the order number and the address.
-**Say:** "One message, six tool calls, executed in sequence in a single turn. The product IDs from the searches were fed into the add-to-cart calls."
+**Say:** "One message, five tool calls, executed in sequence in a single turn. The product IDs from the searches were fed into the add-to-cart calls."
 
 ### Scene 5 — Verification in the database (≈40 s)
 **T3:** run the stock command again → keyboard **11**, mouse **24**. Then `curl.exe -s http://127.0.0.1:8000/orders` → the new order with `shipping_address` "القاهرة - المعادي".

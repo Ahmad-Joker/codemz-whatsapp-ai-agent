@@ -9,7 +9,7 @@ order number in a reply comes from the original CodeMZ FastAPI + SQLite backend.
 them up.
 
 > مثال: *"مساء الخير، شوفلي الكيبورد الميكانيكال والماوس الجيمينج متاحين ولا لأ، وضيفلي واحد من كل نوع للسلة، واعملي تشيك أوت لعنواني في القاهرة - المعادي."*
-> → 2 searches → 2 add-to-cart → cart check → checkout → one reply with the real order number and total.
+> → 2 searches → 2 add-to-cart (each returns the updated cart) → checkout → one reply with the real order number and total. 4 Gemini requests in total.
 
 ---
 
@@ -215,14 +215,14 @@ Tool trace of the PDF scenario (from `tests/test_agent.py::test_compound_arabic_
 ```
 round 1  search_products(keyword="mechanical keyboard") + search_products(keyword="gaming mouse")
 round 2  add_item_to_cart(product_id=1) + add_item_to_cart(product_id=2)     ← ids taken from round 1
-round 3  get_customer_cart()
-round 4  checkout_cart(shipping_address="القاهرة - المعادي")
-round 5  final reply: order #N, total 139.98, address — all from the checkout result
+         (each add result also returns the whole cart, so no separate get_customer_cart round)
+round 3  checkout_cart(shipping_address="القاهرة - المعادي")
+round 4  final reply: order #N, total 139.98, address — all from the checkout result
 ```
 
 Governance in the system prompt: the agent answers in the customer's language and uses WhatsApp
 `*bold*`. It translates product words to English for search. It never checks out without an explicit
-request and an address. It checks the cart before checkout, and if any requested item failed it doesn't
+request and an address. It checks the cart contents (returned by each add) before checkout, and if any requested item failed it doesn't
 check out and asks the customer instead. It never invents prices, stock, order numbers, discounts or
 delivery dates.
 

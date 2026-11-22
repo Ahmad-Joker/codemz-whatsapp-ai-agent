@@ -73,10 +73,15 @@ def test_get_product_details_unknown_and_invalid(api):
 def test_add_item_and_get_customer_cart(api):
     added = tools.add_item_to_cart("201000000001", KEYBOARD, 2)
     assert added["success"] and added["cart_item"]["quantity"] == 2 and added["cart_item"]["subtotal"] == 179.98
+    assert added["cart_after_add"]["total_price"] == 179.98  # whole cart returned with the add
     cart = tools.get_customer_cart("201000000001")
     assert cart["success"] and cart["total_items"] == 2 and cart["total_price"] == 179.98 and not cart["is_empty"]
     other = tools.get_customer_cart("201000000002")
     assert other["is_empty"]  # carts are per customer
+    second = tools.add_item_to_cart("201000000001", MOUSE)
+    assert second["cart_after_add"]["total_items"] == 3 and second["cart_after_add"]["total_price"] == 229.97
+    assert second["cart_after_add"] == {k: tools.get_customer_cart("201000000001")[k]
+                                        for k in ("items", "total_items", "total_price")}
 
 
 def test_add_item_accepts_float_quantity_from_model(api):
