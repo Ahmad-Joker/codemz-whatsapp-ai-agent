@@ -1,4 +1,6 @@
-from sqlalchemy import Column, Integer, String, Float, ForeignKey
+from datetime import datetime, timezone
+
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime
 from sqlalchemy.orm import relationship
 from database import Base
 
@@ -46,6 +48,9 @@ class Order(Base):
     customer_phone = Column(String)
     total_price = Column(Float, default=0.0, nullable=False)
     status = Column(String, default="pending", nullable=False)
+    # Extensions to the starter backend: where to ship, and when the order was placed.
+    shipping_address = Column(String)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
 

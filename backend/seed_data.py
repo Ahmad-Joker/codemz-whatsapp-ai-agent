@@ -1,10 +1,20 @@
 """Seed script to populate initial categories and products in the ecommerce database."""
 
-from database import engine, SessionLocal
+import sys
+
+from database import engine, SessionLocal, ensure_schema
 import models
+
+
+def reset() -> None:
+    """Drop every table and recreate it (fresh demo / evaluation state)."""
+    models.Base.metadata.drop_all(bind=engine)
+    print("All tables dropped.")
+
 
 def seed():
     models.Base.metadata.create_all(bind=engine)
+    ensure_schema()
     db = SessionLocal()
 
     if db.query(models.Category).count() > 0:
@@ -46,4 +56,8 @@ def seed():
     print("Seeding complete! 3 Categories and 7 Products added.")
 
 if __name__ == "__main__":
+    # python seed_data.py          -> seed only if the database is empty
+    # python seed_data.py --reset  -> wipe all data (orders, carts, stock) and reseed
+    if "--reset" in sys.argv:
+        reset()
     seed()

@@ -1,19 +1,61 @@
 from fastapi import FastAPI, Depends, HTTPException, Query
+from sqlalchemy import update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
 import models
 import schemas
-from database import engine, get_db
+from database import engine, ensure_schema, get_db
 
-# Create all database tables on startup
+# Create all database tables on startup (and add columns introduced by the
+# WhatsApp-agent extensions to databases created by the original starter code).
 models.Base.metadata.create_all(bind=engine)
+ensure_schema()
 
 app = FastAPI(
     title="E-Commerce Backend API",
     description="A complete and clean e-commerce backend with Categories, Products, Cart, and Orders (No Auth).",
-    version="1.0.0"
+    version="1.1.0"
 )
+
+# Order lifecycle. Only orders that have not left the warehouse can be cancelled,
+# and a cancelled order can never be re-activated (its stock was already restored).
+VALID_ORDER_STATUSES = {"pending", "processing", "shipped", "delivered", "cancelled"}
+CANCELLABLE_STATUSES = {"pending", "processing"}
+
+
+def _assert_owner(owner: str, customer_name: Optional[str], what: str) -> None:
+    """Ownership guard used when a caller identifies itself with ``customer_name``.
+
+    The original API has no authentication; callers that do pass ``customer_name``
+    (the WhatsApp agent always does) can only read or change their own records.
+    """
+    if customer_name is not None and owner != customer_name:
+        raise HTTPException(status_code=403, detail=f"This {what} belongs to another customer")
+
+
+def _order_to_dict(order: models.Order) -> dict:
+    return {
+        "id": order.id,
+        "customer_name": order.customer_name,
+        "customer_phone": order.customer_phone,
+        "total_price": order.total_price,
+        "status": order.status,
+        "shipping_address": order.shipping_address,
+        "created_at": order.created_at,
+        "items": [
+            {
+                "id": item.id,
+                "product_id": item.product_id,
+                "product_name": item.product_name,
+                "unit_price": item.unit_price,
+                "quantity": item.quantity,
+                "subtotal": round(item.unit_price * item.quantity, 2),
+            }
+            for item in order.items
+        ],
+    }
 
 
 # ============================================================================
@@ -275,10 +317,15 @@ def update_cart_item_quantity(item_id: int, updated: schemas.CartItemUpdate, db:
 
 
 @app.delete("/cart/items/{item_id}", tags=["Cart"])
-def remove_item_from_cart(item_id: int, db: Session = Depends(get_db)):
+def remove_item_from_cart(
+    item_id: int,
+    customer_name: Optional[str] = Query(None, description="If given, the item must belong to this customer"),
+    db: Session = Depends(get_db),
+):
     cart_item = db.query(models.CartItem).filter(models.CartItem.id == item_id).first()
     if not cart_item:
         raise HTTPException(status_code=404, detail="Cart item not found")
+    _assert_owner(cart_item.customer_name, customer_name, "cart item")
 
     db.delete(cart_item)
     db.commit()
@@ -294,13 +341,28 @@ def clear_customer_cart(customer_name: str, db: Session = Depends(get_db)):
 
 
 # ============================================================================
+# 0. HEALTH (extension: used by the bot / simulator to verify the backend is up)
+# ============================================================================
+
+@app.get("/health", tags=["Health"])
+def health():
+    return {"status": "ok"}
+
+
+# ============================================================================
 # 4. ORDERS & CHECKOUT ENDPOINTS
 # ============================================================================
 
 @app.post("/checkout", response_model=schemas.OrderResponse, status_code=201, tags=["Orders"])
 @app.post("/orders/checkout", response_model=schemas.OrderResponse, status_code=201, tags=["Orders"])
 def checkout_cart(checkout_data: schemas.CheckoutRequest, db: Session = Depends(get_db)):
-    # 1. Fetch customer's cart items
+    """Turn the customer's cart into an order inside ONE database transaction.
+
+    Stock is reserved with a conditional ``UPDATE ... WHERE stock >= qty`` so two
+    concurrent checkouts can never oversell (the original read-then-subtract code
+    could). Any failure rolls back everything: no partial stock deduction, no
+    orphan order, and the cart stays intact so the customer can retry.
+    """
     cart_items = db.query(models.CartItem).filter(
         models.CartItem.customer_name == checkout_data.customer_name
     ).all()
@@ -308,129 +370,99 @@ def checkout_cart(checkout_data: schemas.CheckoutRequest, db: Session = Depends(
     if not cart_items:
         raise HTTPException(status_code=400, detail="Cart is empty. Add items to cart before checkout.")
 
-    # 2. Check stock for every product in the cart
-    for item in cart_items:
-        if item.product.stock < item.quantity:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Cannot checkout: '{item.product.name}' has only {item.product.stock} items left in stock."
+    address = checkout_data.shipping_address.strip() if checkout_data.shipping_address else None
+
+    try:
+        # 1. Atomically reserve stock for every line (first write => takes the write lock).
+        for item in cart_items:
+            result = db.execute(
+                update(models.Product)
+                .where(models.Product.id == item.product_id, models.Product.stock >= item.quantity)
+                .values(stock=models.Product.stock - item.quantity)
+                .execution_options(synchronize_session=False)
             )
+            if result.rowcount != 1:
+                db.rollback()
+                current = db.query(models.Product).filter(models.Product.id == item.product_id).first()
+                left = current.stock if current else 0
+                name = current.name if current else f"product {item.product_id}"
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot checkout: '{name}' has only {left} items left in stock.",
+                )
 
-    # 3. Create the Order
-    total_price = 0.0
-    for item in cart_items:
-        total_price += item.product.price * item.quantity
-
-    new_order = models.Order(
-        customer_name=checkout_data.customer_name,
-        customer_phone=checkout_data.customer_phone,
-        total_price=round(total_price, 2),
-        status="pending"
-    )
-    db.add(new_order)
-    db.flush()  # Generate order.id before creating order items
-
-    # 4. Create OrderItems & deduct stock
-    order_items_responses = []
-    for item in cart_items:
-        # Deduct stock permanently
-        item.product.stock -= item.quantity
-
-        subtotal = round(item.product.price * item.quantity, 2)
-        order_item = models.OrderItem(
-            order_id=new_order.id,
-            product_id=item.product_id,
-            product_name=item.product.name,
-            unit_price=item.product.price,
-            quantity=item.quantity
+        # 2. Create the order with prices captured at purchase time.
+        total_price = round(sum(item.product.price * item.quantity for item in cart_items), 2)
+        new_order = models.Order(
+            customer_name=checkout_data.customer_name,
+            customer_phone=checkout_data.customer_phone,
+            shipping_address=address,
+            total_price=total_price,
+            status="pending",
         )
-        db.add(order_item)
-        db.flush()
+        db.add(new_order)
+        db.flush()  # Generate order.id before creating order items
 
-        order_items_responses.append({
-            "id": order_item.id,
-            "product_id": order_item.product_id,
-            "product_name": order_item.product_name,
-            "unit_price": order_item.unit_price,
-            "quantity": order_item.quantity,
-            "subtotal": subtotal
-        })
+        for item in cart_items:
+            db.add(models.OrderItem(
+                order_id=new_order.id,
+                product_id=item.product_id,
+                product_name=item.product.name,
+                unit_price=item.product.price,
+                quantity=item.quantity,
+            ))
 
-    # 5. Clear the customer's cart
-    db.query(models.CartItem).filter(
-        models.CartItem.customer_name == checkout_data.customer_name
-    ).delete()
+        # 3. Clear the customer's cart.
+        db.query(models.CartItem).filter(
+            models.CartItem.customer_name == checkout_data.customer_name
+        ).delete(synchronize_session=False)
 
-    db.commit()
+        db.commit()
+    except HTTPException:
+        raise
+    except OperationalError:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="Store database is busy, please retry the checkout.")
+
     db.refresh(new_order)
-
-    return {
-        "id": new_order.id,
-        "customer_name": new_order.customer_name,
-        "customer_phone": new_order.customer_phone,
-        "total_price": new_order.total_price,
-        "status": new_order.status,
-        "items": order_items_responses
-    }
+    return _order_to_dict(new_order)
 
 
 @app.get("/orders", response_model=List[schemas.OrderResponse], tags=["Orders"])
-def get_all_orders(db: Session = Depends(get_db)):
-    orders = db.query(models.Order).all()
-    results = []
-    for order in orders:
-        items_data = [
-            {
-                "id": item.id,
-                "product_id": item.product_id,
-                "product_name": item.product_name,
-                "unit_price": item.unit_price,
-                "quantity": item.quantity,
-                "subtotal": round(item.unit_price * item.quantity, 2)
-            }
-            for item in order.items
-        ]
-        results.append({
-            "id": order.id,
-            "customer_name": order.customer_name,
-            "customer_phone": order.customer_phone,
-            "total_price": order.total_price,
-            "status": order.status,
-            "items": items_data
-        })
-    return results
+def get_all_orders(
+    customer_name: Optional[str] = Query(None, description="Only orders of this customer"),
+    db: Session = Depends(get_db),
+):
+    query = db.query(models.Order)
+    if customer_name is not None:
+        query = query.filter(models.Order.customer_name == customer_name)
+    return [_order_to_dict(order) for order in query.all()]
 
 
 @app.get("/orders/{order_id}", response_model=schemas.OrderResponse, tags=["Orders"])
-def get_order_by_id(order_id: int, db: Session = Depends(get_db)):
+def get_order_by_id(
+    order_id: int,
+    customer_name: Optional[str] = Query(None, description="If given, the order must belong to this customer"),
+    db: Session = Depends(get_db),
+):
     order = db.query(models.Order).filter(models.Order.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-
-    items_data = [
-        {
-            "id": item.id,
-            "product_id": item.product_id,
-            "product_name": item.product_name,
-            "unit_price": item.unit_price,
-            "quantity": item.quantity,
-            "subtotal": round(item.unit_price * item.quantity, 2)
-        } for item in order.items
-    ]
-    
-    return {
-        "id": order.id,
-        "customer_name": order.customer_name,
-        "customer_phone": order.customer_phone,
-        "total_price": order.total_price,
-        "status": order.status,
-        "items": items_data
-    }
+    _assert_owner(order.customer_name, customer_name, "order")
+    return _order_to_dict(order)
 
 
 @app.put("/orders/{order_id}/cancel", response_model=schemas.OrderResponse, tags=["Orders"])
-def cancel_order_direct(order_id: int, db: Session = Depends(get_db)):
-    return update_order_status(order_id, schemas.OrderStatusUpdate(status="cancelled"), db)
+def cancel_order_direct(
+    order_id: int,
+    customer_name: Optional[str] = Query(None, description="If given, the order must belong to this customer"),
+    db: Session = Depends(get_db),
+):
+    order = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    _assert_owner(order.customer_name, customer_name, "order")
+    return _transition_order(order, "cancelled", db)
 
 
 @app.patch("/orders/{order_id}/status", response_model=schemas.OrderResponse, tags=["Orders"])
@@ -438,37 +470,57 @@ def update_order_status(order_id: int, status_update: schemas.OrderStatusUpdate,
     order = db.query(models.Order).filter(models.Order.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    return _transition_order(order, status_update.status.lower().strip(), db)
+
+
+def _transition_order(order: models.Order, new_status: str, db: Session) -> dict:
+    """Apply a status change; cancelling restores stock exactly once.
+
+    The status flip is a compare-and-set (``UPDATE ... WHERE status = old``), so
+    two simultaneous cancel requests cannot both restore the stock.
+    """
+    if new_status not in VALID_ORDER_STATUSES:
+        raise HTTPException(status_code=400, detail=f"Invalid status. Allowed: {sorted(VALID_ORDER_STATUSES)}")
 
     old_status = order.status
-    new_status = status_update.status.lower()
+    if old_status == new_status:
+        if new_status == "cancelled":
+            raise HTTPException(status_code=400, detail=f"Order {order.id} is already cancelled")
+        return _order_to_dict(order)
+    if old_status == "cancelled":
+        raise HTTPException(status_code=400, detail=f"Order {order.id} is cancelled and cannot be changed")
+    if new_status == "cancelled" and old_status not in CANCELLABLE_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Order {order.id} is already '{old_status}' and can no longer be cancelled",
+        )
 
-    # If cancelling an active order, restore stock back to products!
-    if new_status == "cancelled" and old_status != "cancelled":
-        for item in order.items:
-            product = db.query(models.Product).filter(models.Product.id == item.product_id).first()
-            if product:
-                product.stock += item.quantity
+    try:
+        result = db.execute(
+            update(models.Order)
+            .where(models.Order.id == order.id, models.Order.status == old_status)
+            .values(status=new_status)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Order was modified concurrently, please retry")
 
-    order.status = new_status
-    db.commit()
+        # If cancelling an active order, restore stock back to products!
+        if new_status == "cancelled":
+            for item in order.items:
+                db.execute(
+                    update(models.Product)
+                    .where(models.Product.id == item.product_id)
+                    .values(stock=models.Product.stock + item.quantity)
+                    .execution_options(synchronize_session=False)
+                )
+        db.commit()
+    except HTTPException:
+        raise
+    except OperationalError:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="Store database is busy, please retry.")
+
     db.refresh(order)
-
-    items_data = [
-        {
-            "id": item.id,
-            "product_id": item.product_id,
-            "product_name": item.product_name,
-            "unit_price": item.unit_price,
-            "quantity": item.quantity,
-            "subtotal": round(item.unit_price * item.quantity, 2)
-        }
-        for item in order.items
-    ]
-    return {
-        "id": order.id,
-        "customer_name": order.customer_name,
-        "customer_phone": order.customer_phone,
-        "total_price": order.total_price,
-        "status": order.status,
-        "items": items_data
-    }
+    return _order_to_dict(order)

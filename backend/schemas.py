@@ -1,5 +1,7 @@
-from pydantic import BaseModel
+from datetime import datetime
 from typing import Optional, List
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # --- Category Schemas ---
@@ -13,8 +15,7 @@ class CategoryResponse(BaseModel):
     name: str
     description: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- Product Schemas ---
@@ -42,13 +43,12 @@ class ProductResponse(BaseModel):
     stock: int
     category_id: int
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- Cart Schemas ---
 class CartItemAdd(BaseModel):
-    customer_name: str
+    customer_name: str = Field(..., min_length=1, max_length=100)
     product_id: int
     quantity: int = 1
 
@@ -66,8 +66,7 @@ class CartItemResponse(BaseModel):
     quantity: int
     subtotal: float
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CartSummaryResponse(BaseModel):
@@ -79,8 +78,11 @@ class CartSummaryResponse(BaseModel):
 
 # --- Order Schemas ---
 class CheckoutRequest(BaseModel):
-    customer_name: str
-    customer_phone: Optional[str] = None
+    customer_name: str = Field(..., min_length=1, max_length=100)
+    customer_phone: Optional[str] = Field(None, max_length=32)
+    # Extension: delivery address (optional at API level for backward compatibility
+    # with the original contract; the agent's checkout tool always requires it).
+    shipping_address: Optional[str] = Field(None, max_length=300)
 
 
 class OrderItemResponse(BaseModel):
@@ -91,8 +93,7 @@ class OrderItemResponse(BaseModel):
     quantity: int
     subtotal: float
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class OrderResponse(BaseModel):
@@ -101,10 +102,11 @@ class OrderResponse(BaseModel):
     customer_phone: Optional[str] = None
     total_price: float
     status: str
+    shipping_address: Optional[str] = None
+    created_at: Optional[datetime] = None
     items: List[OrderItemResponse]
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class OrderStatusUpdate(BaseModel):
