@@ -143,7 +143,14 @@ class WhatsAppRouter:
     def on_message(self, client: Any, message_ev: Any) -> None:
         handle, reason = self.should_handle(message_ev)
         if not handle:
-            logger.debug("skip message %s (%s)", message_ev.Info.ID, reason)
+            if reason == "not_allowed":
+                # Visible at INFO so a mis-typed allow-list (or a privacy LID sender
+                # with no phone number) is easy to diagnose. Number is masked.
+                ident = resolve_sender(message_ev)
+                shown = ident.customer_id if ident else "?"
+                logger.info("ignored message from %s***%s (not in ALLOWED_NUMBERS)", shown[:4], shown[-2:])
+            else:
+                logger.debug("skip message %s (%s)", message_ev.Info.ID, reason)
             return
         if self.executor is not None:
             self.executor.submit(self._process, client, message_ev)
