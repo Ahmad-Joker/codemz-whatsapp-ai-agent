@@ -199,3 +199,12 @@ def test_backend_down_is_reported_not_hidden(api):
 ])
 def test_invalid_ids_never_reach_backend(api, fn, args):
     assert fn(*args)["error_type"] == "validation"
+
+
+def test_phone_numbers_are_masked_in_logs(api, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="tools")
+    tools.get_customer_cart("201001234567")
+    assert "201001234567" not in caplog.text and "201***567" in caplog.text
+    assert tools._mask_path("/products/12") == "/products/12"  # ids untouched

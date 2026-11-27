@@ -89,15 +89,20 @@ def _request(method: str, path: str, **kwargs: Any) -> tuple[bool, Any]:
         payload = None
 
     if response.ok:
-        logger.info("backend %s %s -> %s", method, path, response.status_code)
+        logger.info("backend %s %s -> %s", method, _mask_path(path), response.status_code)
         return True, payload
 
     detail = payload.get("detail") if isinstance(payload, dict) else None
     if isinstance(detail, list):  # FastAPI/Pydantic validation error list
         detail = "; ".join(str(d.get("msg", d)) for d in detail)
     detail = str(detail or f"Backend returned HTTP {response.status_code}")
-    logger.info("backend %s %s -> %s (%s)", method, path, response.status_code, detail)
+    logger.info("backend %s %s -> %s (%s)", method, _mask_path(path), response.status_code, detail)
     return False, _fail(detail, _classify(response.status_code, detail), status_code=response.status_code)
+
+
+def _mask_path(path: str) -> str:
+    """Hide customer phone numbers in log lines (e.g. /cart/201001234567 -> /cart/201***567)."""
+    return re.sub(r"\d{7,}", lambda m: f"{m.group()[:3]}***{m.group()[-3:]}", path)
 
 
 def _positive_int(value: Any, name: str) -> Optional[int]:
