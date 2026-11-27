@@ -31,8 +31,8 @@ means it needs the student's API key, phone or recording.
 | Terminal simulator works | Startup and error paths verified. **Conversation pending key** |
 | Automated tests pass | Verified: `74 passed, 3 skipped` |
 | README, .env.example, no secrets committed | Verified (see `docs/progress.md` for the git check) |
-| GitHub repository prepared | Local repo initialised and committed. **Push pending** (needs your GitHub remote) |
-| Video demonstration | **Pending human**: follow `docs/demo_script.md` |
+| GitHub repository prepared | Verified: public at https://github.com/Ahmad-Joker/codemz-whatsapp-ai-agent |
+| Video demonstration | Recorded and edited (4:27). Submitted separately (videos are not stored in git) |
 
 ## Estimated score (honest)
 

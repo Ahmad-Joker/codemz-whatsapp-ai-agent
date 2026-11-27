@@ -81,3 +81,6 @@
 - Fixed: customer phone numbers appeared unmasked in the tools' log lines.
 - Remaining: record the video (`docs/demo_script.md`, run `seed_data.py --reset` first), push to
   GitHub, submit.
+
+- Demo video recorded and edited to 4:27 (`Downloads/codemz/videos/CodeMZ_WhatsApp_Agent_Demo.mp4`, not in git).
+- Pushed to https://github.com/Ahmad-Joker/codemz-whatsapp-ai-agent (public).
