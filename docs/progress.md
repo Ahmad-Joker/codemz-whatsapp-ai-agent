@@ -67,3 +67,17 @@
   server-side restriction). Retry later, and only once.
 - The real DB has a leftover test cart for customer 201000000099. Run `python seed_data.py --reset`
   before recording.
+
+## 2026-11-28: Session 3 (live WhatsApp)
+
+- The project moved to `Downloads/codemz/ecommerce-whatsapp-agent`. `.git` and `.env` had to be copied
+  by hand because the app never copies them.
+- Both of the student's own WhatsApp accounts refused to link ("can't link new devices right now"),
+  probably because they are new. Another phone's account was used as the store, and the student's
+  number (allow-listed) acted as the customer.
+- **Live result:** the PDF's Arabic compound message on real WhatsApp produced search x2, add x2 and
+  checkout in **4 Gemini rounds**, a reply in about 6 seconds, order #1 for 139.98 to "القاهرة - المعادي",
+  and stock going 12->11 and 25->24.
+- Fixed: customer phone numbers appeared unmasked in the tools' log lines.
+- Remaining: record the video (`docs/demo_script.md`, run `seed_data.py --reset` first), push to
+  GitHub, submit.
