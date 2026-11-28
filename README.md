@@ -11,6 +11,14 @@ them up.
 > مثال: *"مساء الخير، شوفلي الكيبورد الميكانيكال والماوس الجيمينج متاحين ولا لأ، وضيفلي واحد من كل نوع للسلة، واعملي تشيك أوت لعنواني في القاهرة - المعادي."*
 > → 2 searches → 2 add-to-cart (each returns the updated cart) → checkout → one reply with the real order number and total. 4 Gemini requests in total.
 
+## 🎬 Demo video
+
+**[Watch the 4½-minute demo on Google Drive](https://drive.google.com/file/d/1qGbh9b9zrWO3bXff6mqkOq9-tVVT6ClO/view?usp=sharing)**
+
+It shows the FastAPI backend, the bot connected to live WhatsApp, and one Arabic message running five
+tool calls in a single turn (order #1, 139.98 EGP). Stock drops in the database from 12 to 11 and from
+25 to 24. It also shows an out-of-stock request handled without placing an order, and the test suite.
+
 ---
 
 ## 1. Architecture

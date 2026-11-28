@@ -32,7 +32,7 @@ means it needs the student's API key, phone or recording.
 | Automated tests pass | Verified: `74 passed, 3 skipped` |
 | README, .env.example, no secrets committed | Verified (see `docs/progress.md` for the git check) |
 | GitHub repository prepared | Verified: public at https://github.com/Ahmad-Joker/codemz-whatsapp-ai-agent |
-| Video demonstration | Recorded and edited (4:27). Submitted separately (videos are not stored in git) |
+| Video demonstration | Recorded and edited (4:27): https://drive.google.com/file/d/1qGbh9b9zrWO3bXff6mqkOq9-tVVT6ClO/view?usp=sharing (anyone with the link) |
 
 ## Estimated score (honest)
 
