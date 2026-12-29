@@ -19,6 +19,8 @@ It shows the FastAPI backend, the bot connected to live WhatsApp, and one Arabic
 tool calls in a single turn (order #1, 139.98 EGP). Stock drops in the database from 12 to 11 and from
 25 to 24. It also shows an out-of-stock request handled without placing an order, and the test suite.
 
+**Reviewers:** see [REVIEWER_NOTES.md](REVIEWER_NOTES.md) for the short run-and-test guide.
+
 ---
 
 ## 1. Architecture
